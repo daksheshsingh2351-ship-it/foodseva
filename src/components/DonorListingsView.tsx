@@ -3,6 +3,7 @@ import { Pencil, Plus, Power, X } from "lucide-react";
 import type { FoodCategory, FoodListing } from "../types/secondserve";
 import { formatRemainingTime } from "../utils/rescueEngine";
 import { BLUEPRINT_LIMITS } from "../utils/validation";
+import { FoodDietBadge } from "./FoodDietBadge";
 
 interface DonorListingsViewProps {
   listings: FoodListing[];
@@ -88,7 +89,10 @@ export const DonorListingsView: React.FC<DonorListingsViewProps> = ({
     }
   };
 
-  const handleCloseListing = async (listing: FoodListing) => {
+  const handleToggleListingStatus = async (
+    listing: FoodListing,
+    nextStatus: "active" | "closed",
+  ) => {
     setBusyId(listing.listingId);
     setError(null);
     try {
@@ -101,10 +105,14 @@ export const DonorListingsView: React.FC<DonorListingsViewProps> = ({
         allergenStatus: listing.allergenStatus,
         allergens: listing.allergens,
         allergenNotes: listing.allergenNotes,
-        status: "closed",
+        status: nextStatus,
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not close listing.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : `Could not ${nextStatus === "closed" ? "close" : "reopen"} listing.`,
+      );
     } finally {
       setBusyId(null);
     }
@@ -186,7 +194,99 @@ export const DonorListingsView: React.FC<DonorListingsViewProps> = ({
           </div>
         </div>
       ) : (
-        <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl overflow-x-auto">
+        <div className="space-y-4">
+          {/* Tablet & Mobile Card Grid (no cramped 7-column table squeeze) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 lg:hidden">
+            {listings.map((listing) => {
+              const isExpired =
+                listing.status === "expired" || listing.expiryTime <= Date.now();
+              const displayStatus =
+                listing.status === "closed"
+                  ? "Closed"
+                  : isExpired
+                    ? "Expired"
+                    : "Active";
+
+              return (
+                <article
+                  key={listing.listingId}
+                  className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 space-y-3"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <h2 className="text-sm font-bold text-[var(--color-text)] truncate">
+                        {listing.foodName}
+                      </h2>
+                      <p className="text-xs text-[var(--color-text-muted)] truncate mt-0.5">
+                        {listing.location}
+                      </p>
+                    </div>
+                    <span
+                      className={`text-xs font-semibold shrink-0 ${
+                        displayStatus === "Active"
+                          ? "text-[var(--color-primary)]"
+                          : displayStatus === "Closed"
+                            ? "text-[var(--color-text-muted)]"
+                            : "text-[var(--color-danger)]"
+                      }`}
+                    >
+                      {displayStatus}
+                    </span>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <FoodDietBadge category={listing.category} />
+                    <span className="font-mono-tabular text-[var(--color-text)] whitespace-nowrap">
+                      {listing.availableQuantity}/{listing.totalQuantity} open · {listing.collectedCount} collected
+                    </span>
+                  </div>
+
+                  <div className="pt-2.5 border-t border-[var(--color-border)] flex items-center justify-between gap-2">
+                    <span className="text-xs text-[var(--color-text-muted)] whitespace-nowrap">
+                      {isExpired ? "Expired" : formatRemainingTime(listing.expiryTime)}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {!isExpired && (
+                        <button
+                          type="button"
+                          onClick={() => openEdit(listing)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium border border-[var(--color-border)] rounded-md cursor-pointer"
+                        >
+                          <Pencil className="w-3 h-3" aria-hidden="true" />
+                          Edit
+                        </button>
+                      )}
+                      {listing.status === "active" && !isExpired && (
+                        <button
+                          type="button"
+                          disabled={busyId === listing.listingId}
+                          onClick={() => handleToggleListingStatus(listing, "closed")}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[var(--color-danger)] border border-red-200 rounded-md cursor-pointer"
+                        >
+                          <Power className="w-3 h-3" aria-hidden="true" />
+                          Close
+                        </button>
+                      )}
+                      {listing.status === "closed" && !isExpired && listing.availableQuantity > 0 && (
+                        <button
+                          type="button"
+                          disabled={busyId === listing.listingId}
+                          onClick={() => handleToggleListingStatus(listing, "active")}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[var(--color-primary)] border border-emerald-200 rounded-md cursor-pointer"
+                        >
+                          <Power className="w-3 h-3" aria-hidden="true" />
+                          Reopen
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          {/* Desktop 7-Column Table */}
+          <div className="hidden lg:block bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl overflow-x-auto">
           <table className="w-full text-left border-collapse text-sm">
             <thead>
               <tr className="border-b border-[var(--color-border)] bg-[var(--color-surface-subtle)] text-xs font-semibold text-[var(--color-text-muted)]">
@@ -216,10 +316,12 @@ export const DonorListingsView: React.FC<DonorListingsViewProps> = ({
                       <p className="font-semibold text-[var(--color-text)]">
                         {listing.foodName}
                       </p>
-                      <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
-                        {listing.category === "veg" ? "Vegetarian" : "Non-Vegetarian"}
-                        {listing.aiAssisted ? " · AI-assisted" : ""}
-                      </p>
+                      <div className="flex items-center gap-2 mt-1">
+                        <FoodDietBadge category={listing.category} />
+                        {listing.aiAssisted && (
+                          <span className="text-xs text-[var(--color-text-muted)]">AI-assisted</span>
+                        )}
+                      </div>
                     </td>
                     <td className="py-3.5 px-4 text-xs text-[var(--color-text-muted)]">
                       {listing.location}
@@ -259,7 +361,7 @@ export const DonorListingsView: React.FC<DonorListingsViewProps> = ({
                           <button
                             type="button"
                             disabled={busyId === listing.listingId}
-                            onClick={() => handleCloseListing(listing)}
+                            onClick={() => handleToggleListingStatus(listing, "closed")}
                             aria-label={`Close ${listing.foodName}`}
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[var(--color-danger)] border border-red-200 rounded-md cursor-pointer hover:bg-[var(--color-danger-soft)] disabled:opacity-50"
                           >
@@ -267,6 +369,20 @@ export const DonorListingsView: React.FC<DonorListingsViewProps> = ({
                             {busyId === listing.listingId ? "Closing..." : "Close"}
                           </button>
                         )}
+                        {listing.status === "closed" &&
+                          !isExpired &&
+                          listing.availableQuantity > 0 && (
+                            <button
+                              type="button"
+                              disabled={busyId === listing.listingId}
+                              onClick={() => handleToggleListingStatus(listing, "active")}
+                              aria-label={`Reopen ${listing.foodName}`}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-[var(--color-primary)] border border-emerald-200 rounded-md cursor-pointer hover:bg-[var(--color-primary-soft)] disabled:opacity-50"
+                            >
+                              <Power className="w-3 h-3" aria-hidden="true" />
+                              {busyId === listing.listingId ? "Reopening..." : "Reopen"}
+                            </button>
+                          )}
                       </div>
                     </td>
                   </tr>
@@ -274,6 +390,7 @@ export const DonorListingsView: React.FC<DonorListingsViewProps> = ({
               })}
             </tbody>
           </table>
+          </div>
         </div>
       )}
 

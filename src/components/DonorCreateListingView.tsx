@@ -1,16 +1,30 @@
-import React, { useState } from "react";
-import { AlertTriangle, CheckCircle2, FileText, Wand2 } from "lucide-react";
+import React, { useEffect, useRef, useState } from "react";
+import { AlertTriangle, CheckCircle2, FileText, Mic, MicOff, Wand2 } from "lucide-react";
 import { extractListingFromMessage } from "../services/aiService";
 import {
   ALLOWED_ALLERGENS,
+  MUMBAI_NEIGHBORHOODS,
   type AllergenStatus,
   type AllergenTag,
   type ListingDraftInput,
+  type PackagingFormat,
+  type VenueMode,
 } from "../types/secondserve";
 import { BLUEPRINT_LIMITS, validateListingDraft } from "../utils/validation";
+import {
+  getSpeechRecognitionCtor,
+  type SpeechRecognitionLike,
+} from "../utils/voiceAgent";
+import {
+  parseListingLocally,
+  TEN_SECOND_DISH_PRESETS,
+  type DishPreset,
+} from "../utils/offlineParser";
 
 interface DonorCreateListingViewProps {
   defaultLocation?: string;
+  voiceDraftMessage?: string | null;
+  onConsumeVoiceDraft?: () => void;
   onPublish: (draft: ListingDraftInput, aiAssisted: boolean) => Promise<void>;
   onPublishedNavigate: () => void;
 }
@@ -26,7 +40,11 @@ const INITIAL_DRAFT: ListingDraftInput = {
   description: "",
   quantity: "",
   category: "",
+  venueMode: "open",
+  packaging: "pre_packed",
+  neighborhood: "Kandivali West",
   location: "",
+  serviceGateNotes: "",
   expiryTimeLocal: "",
   allergenStatus: "unknown",
   allergens: [],
@@ -36,11 +54,16 @@ const INITIAL_DRAFT: ListingDraftInput = {
 
 export const DonorCreateListingView: React.FC<DonorCreateListingViewProps> = ({
   defaultLocation = "",
+  voiceDraftMessage = null,
+  onConsumeVoiceDraft,
   onPublish,
   onPublishedNavigate,
 }) => {
   const [rawMessage, setRawMessage] = useState("");
+  const [dictating, setDictating] = useState(false);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const [extracting, setExtracting] = useState(false);
+  const [simulateOffline, setSimulateOffline] = useState(false);
   const [aiError, setAiError] = useState<string | null>(null);
   const [aiNotice, setAiNotice] = useState<string | null>(null);
   const [aiAssisted, setAiAssisted] = useState(false);
@@ -57,6 +80,60 @@ export const DonorCreateListingView: React.FC<DonorCreateListingViewProps> = ({
   >({});
   const [publishing, setPublishing] = useState(false);
 
+  useEffect(() => {
+    if (voiceDraftMessage && voiceDraftMessage.trim()) {
+      setRawMessage(voiceDraftMessage.trim());
+      onConsumeVoiceDraft?.();
+    }
+  }, [voiceDraftMessage, onConsumeVoiceDraft]);
+
+  useEffect(() => {
+    return () => {
+      recognitionRef.current?.abort();
+    };
+  }, []);
+
+  const toggleVoiceDictation = () => {
+    if (dictating) {
+      recognitionRef.current?.stop();
+      setDictating(false);
+      return;
+    }
+
+    const Ctor = getSpeechRecognitionCtor();
+    if (!Ctor) {
+      setAiError("Browser voice dictation is unavailable here. Type your surplus note above.");
+      return;
+    }
+
+    setAiError(null);
+    try {
+      const recognition = new Ctor();
+      recognition.lang = "en-IN";
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.onresult = (event) => {
+        let spoken = "";
+        for (let i = 0; i < event.results.length; i++) {
+          spoken += event.results[i]?.[0]?.transcript ?? "";
+        }
+        setRawMessage(spoken.trimStart());
+      };
+      recognition.onerror = () => {
+        setDictating(false);
+      };
+      recognition.onend = () => {
+        setDictating(false);
+      };
+      recognitionRef.current = recognition;
+      recognition.start();
+      setDictating(true);
+    } catch {
+      setDictating(false);
+      setAiError("Could not access microphone for voice dictation.");
+    }
+  };
+
   const handleExtract = async (e: React.FormEvent) => {
     e.preventDefault();
     if (rawMessage.trim().length < 3) {
@@ -68,38 +145,74 @@ export const DonorCreateListingView: React.FC<DonorCreateListingViewProps> = ({
     setAiNotice(null);
     setExtracting(true);
 
+    const applyExtracted = (extracted: NonNullable<Awaited<ReturnType<typeof extractListingFromMessage>>["draft"]>, noticeMsg: string) => {
+      setDraft((prev) => ({
+        foodName: extracted.foodName || prev.foodName,
+        description:
+          extracted.description ||
+          rawMessage.trim().slice(0, BLUEPRINT_LIMITS.DESCRIPTION_MAX),
+        quantity: extracted.quantity ?? prev.quantity,
+        category: extracted.category ?? prev.category,
+        location: extracted.location || prev.location || defaultLocation,
+        expiryTimeLocal:
+          extracted.expiryTimeLocal || prev.expiryTimeLocal || getDefaultFutureLocalTime(3),
+        allergenStatus: extracted.allergenStatus,
+        allergens: extracted.allergens,
+        allergenNotes: extracted.allergenNotes,
+        donorConfirmed: false,
+      }));
+      setAiAssisted(true);
+      setAiNotice(noticeMsg);
+      setFieldErrors({});
+      setShowReviewForm(true);
+    };
+
+    if (simulateOffline) {
+      const localDraft = parseListingLocally(rawMessage.trim());
+      setExtracting(false);
+      applyExtracted(localDraft, localDraft.confidenceNotes);
+      return;
+    }
+
     const res = await extractListingFromMessage(rawMessage.trim());
     setExtracting(false);
 
     if (!res.ok || !res.draft) {
-      setAiError(
-        res.error ||
-          "AI extraction is unavailable right now. Please enter listing details manually.",
+      const localDraft = parseListingLocally(rawMessage.trim());
+      applyExtracted(
+        localDraft,
+        "Smart AI extraction was unavailable — Zero-Fail Offline Backup filled the form automatically. Review and confirm below.",
       );
-      setAiAssisted(false);
-      setShowReviewForm(true);
       return;
     }
 
     const extracted = res.draft;
-    setDraft((prev) => ({
-      foodName: extracted.foodName || prev.foodName,
-      description: extracted.description || rawMessage.trim().slice(0, BLUEPRINT_LIMITS.DESCRIPTION_MAX),
-      quantity: extracted.quantity ?? prev.quantity,
-      category: extracted.category ?? prev.category,
-      location: extracted.location || prev.location || defaultLocation,
-      expiryTimeLocal: extracted.expiryTimeLocal || prev.expiryTimeLocal || getDefaultFutureLocalTime(3),
-      allergenStatus: extracted.allergenStatus,
-      allergens: extracted.allergens,
-      allergenNotes: extracted.allergenNotes,
-      donorConfirmed: false,
-    }));
-
-    setAiAssisted(true);
-    setAiNotice(
+    applyExtracted(
+      extracted,
       extracted.confidenceNotes ||
         "Fields were pre-filled from your description. Review every field and confirm accuracy before publishing.",
     );
+  };
+
+  const applyPreset = (preset: DishPreset) => {
+    setAiError(null);
+    setAiNotice(`Loaded 10-second preset: ${preset.label}. Confirm freshness & location below.`);
+    setAiAssisted(false);
+    setDraft((prev) => ({
+      ...prev,
+      foodName: preset.foodName,
+      description: preset.description,
+      quantity: preset.defaultQuantity,
+      category: preset.category,
+      venueMode: preset.venueMode,
+      packaging: preset.packaging,
+      location: prev.location || defaultLocation || "Main Canteen Counter",
+      expiryTimeLocal: getDefaultFutureLocalTime(3),
+      allergenStatus: preset.allergens.length > 0 ? "known" : "unknown",
+      allergens: preset.allergens,
+      allergenNotes: preset.allergenNotes,
+      donorConfirmed: false,
+    }));
     setFieldErrors({});
     setShowReviewForm(true);
   };
@@ -165,6 +278,41 @@ export const DonorCreateListingView: React.FC<DonorCreateListingViewProps> = ({
         </p>
       </div>
 
+      {/* 10-Second Menu Presets (SRS 3.2) */}
+      <section className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 sm:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-sm font-bold text-[var(--color-text)]">
+              10-Second Mumbai Kitchen Presets
+            </h2>
+            <p className="text-xs text-[var(--color-text-muted)]">
+              One tap fills dish, tray count, packaging, and chef-verified allergens.
+            </p>
+          </div>
+          <label className="inline-flex items-center gap-2 text-xs text-[var(--color-text-muted)] cursor-pointer">
+            <input
+              type="checkbox"
+              checked={simulateOffline}
+              onChange={(e) => setSimulateOffline(e.target.checked)}
+              className="rounded border-[var(--color-border)] text-[var(--color-primary)]"
+            />
+            Test Offline Backup Parser
+          </label>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {TEN_SECOND_DISH_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => applyPreset(preset)}
+              className="px-3 py-1.5 text-xs font-medium text-[var(--color-text)] bg-[var(--color-canvas)] hover:bg-[var(--color-primary-soft)] hover:text-[var(--color-primary)] border border-[var(--color-border)] hover:border-emerald-200 rounded-lg cursor-pointer"
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      </section>
+
       {/* Step 1: Natural Language Input */}
       <section className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-5 sm:p-6 space-y-4">
         <form onSubmit={handleExtract} className="space-y-4">
@@ -195,6 +343,23 @@ export const DonorCreateListingView: React.FC<DonorCreateListingViewProps> = ({
               >
                 <Wand2 className="w-4 h-4" aria-hidden="true" />
                 {extracting ? "Extracting Details..." : "Extract Details with AI"}
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleVoiceDictation}
+                className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium rounded-lg cursor-pointer transition-colors whitespace-nowrap border ${
+                  dictating
+                    ? "text-white bg-[var(--color-danger)] border-[var(--color-danger)] animate-pulse"
+                    : "text-[var(--color-primary)] bg-[var(--color-primary-soft)] border-emerald-200 hover:bg-emerald-100"
+                }`}
+              >
+                {dictating ? (
+                  <MicOff className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <Mic className="w-4 h-4" aria-hidden="true" />
+                )}
+                {dictating ? "Stop Listening" : "Speak Surplus"}
               </button>
 
               <button
@@ -283,7 +448,12 @@ export const DonorCreateListingView: React.FC<DonorCreateListingViewProps> = ({
                   max={BLUEPRINT_LIMITS.QUANTITY_MAX}
                   required
                   value={draft.quantity}
-                  onChange={(e) => setDraft({ ...draft, quantity: e.target.value })}
+                  onChange={(e) =>
+                    setDraft({
+                      ...draft,
+                      quantity: e.target.value === "" ? "" : Number(e.target.value),
+                    })
+                  }
                   placeholder="e.g., 40"
                   className="w-full px-3.5 py-2.5 text-sm font-mono-tabular bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
                 />
@@ -370,6 +540,90 @@ export const DonorCreateListingView: React.FC<DonorCreateListingViewProps> = ({
                     {fieldErrors.expiryTimeLocal}
                   </p>
                 )}
+              </div>
+
+              <div>
+                <label
+                  htmlFor="listing-venue-mode"
+                  className="block text-sm font-medium text-[var(--color-text)] mb-1"
+                >
+                  Distribution Channel
+                </label>
+                <select
+                  id="listing-venue-mode"
+                  value={draft.venueMode ?? "open"}
+                  onChange={(e) =>
+                    setDraft({ ...draft, venueMode: e.target.value as VenueMode })
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)]"
+                >
+                  <option value="open">Open Community (1–4 portions)</option>
+                  <option value="enterprise_bulk">Enterprise Bulk (NGOs Only)</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="listing-packaging"
+                  className="block text-sm font-medium text-[var(--color-text)] mb-1"
+                >
+                  Packaging Format
+                </label>
+                <select
+                  id="listing-packaging"
+                  value={draft.packaging ?? "pre_packed"}
+                  onChange={(e) =>
+                    setDraft({ ...draft, packaging: e.target.value as PackagingFormat })
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)]"
+                >
+                  <option value="pre_packed">Pre-Packed Containers</option>
+                  <option value="byo_dabba">Bring Your Own Container (Dabba)</option>
+                  <option value="bulk_vessels">Bulk NGO Vessels / Trays</option>
+                </select>
+              </div>
+
+              <div>
+                <label
+                  htmlFor="listing-neighborhood"
+                  className="block text-sm font-medium text-[var(--color-text)] mb-1"
+                >
+                  Mumbai Neighborhood
+                </label>
+                <select
+                  id="listing-neighborhood"
+                  value={draft.neighborhood ?? MUMBAI_NEIGHBORHOODS[0]}
+                  onChange={(e) =>
+                    setDraft({ ...draft, neighborhood: e.target.value })
+                  }
+                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)]"
+                >
+                  {MUMBAI_NEIGHBORHOODS.map((zone) => (
+                    <option key={zone} value={zone}>
+                      {zone}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="listing-gate-notes"
+                  className="block text-sm font-medium text-[var(--color-text)] mb-1"
+                >
+                  Private Service-Gate Notes (Unlocked after booking)
+                </label>
+                <input
+                  id="listing-gate-notes"
+                  type="text"
+                  maxLength={200}
+                  value={draft.serviceGateNotes ?? ""}
+                  onChange={(e) =>
+                    setDraft({ ...draft, serviceGateNotes: e.target.value })
+                  }
+                  placeholder="e.g., Gate 4 Loading Bay, ask guard for Kitchen Supervisor"
+                  className="w-full px-3.5 py-2.5 text-sm bg-[var(--color-surface)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)]"
+                />
               </div>
 
               <div className="sm:col-span-2">

@@ -49,7 +49,7 @@ service cloud.firestore {
     // -------------------------------------------------------------------------
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'organization', 'role', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'displayName', 'organization', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'organization', 'role', 'darpanId', 'verifiedOrg', 'suspended', 'createdAt', 'updatedAt'])
         && data.uid is string
         && data.uid == userId
         && isValidId(data.uid)
@@ -58,7 +58,7 @@ service cloud.firestore {
         && data.displayName.size() <= 100
         && data.organization is string
         && data.organization.size() <= 120
-        && data.role in ['donor', 'claimer']
+        && data.role in ['donor', 'claimer', 'ngo', 'admin']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -87,7 +87,8 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'listingId', 'donorId', 'donorName', 'donorOrganization',
           'foodName', 'description', 'totalQuantity', 'availableQuantity',
-          'collectedCount', 'category', 'location', 'expiryTime',
+          'collectedCount', 'category', 'venueMode', 'packaging', 'neighborhood',
+          'location', 'serviceGateNotes', 'expiryTime',
           'allergenStatus', 'allergens', 'allergenNotes', 'aiAssisted',
           'donorConfirmed', 'status', 'lastClaimId', 'lastVerifiedClaimId',
           'createdAt', 'updatedAt'
@@ -117,6 +118,10 @@ service cloud.firestore {
         && data.collectedCount >= 0
         && data.collectedCount <= data.totalQuantity
         && data.category in ['veg', 'non-veg']
+        && (!('venueMode' in data) || data.venueMode in ['open', 'enterprise_bulk'])
+        && (!('packaging' in data) || data.packaging in ['pre_packed', 'byo_dabba', 'bulk_vessels'])
+        && (!('neighborhood' in data) || (data.neighborhood is string && data.neighborhood.size() <= 80))
+        && (!('serviceGateNotes' in data) || (data.serviceGateNotes is string && data.serviceGateNotes.size() <= 200))
         && data.location is string
         && data.location.size() >= 2
         && data.location.size() <= 160
@@ -148,10 +153,17 @@ service cloud.firestore {
           'pickupCode', 'status', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'claimId', 'listingId', 'donorId', 'claimerId', 'claimerName',
-          'foodName', 'location', 'category', 'expiryTime', 'quantity',
-          'pickupCode', 'status', 'createdAt', 'updatedAt', 'collectedAt'
+          'claimId', 'listingId', 'donorId', 'claimerId', 'claimerName', 'claimerRole',
+          'foodName', 'location', 'serviceGateNotes', 'category', 'expiryTime', 'quantity',
+          'adjustedQuantity', 'pickupCode', 'status', 'checkedInAtMs', 'transferredTo',
+          'arrivalTempC', 'createdAt', 'updatedAt', 'collectedAt'
         ])
+        && (!('claimerRole' in data) || data.claimerRole in ['claimer', 'ngo'])
+        && (!('serviceGateNotes' in data) || (data.serviceGateNotes is string && data.serviceGateNotes.size() <= 200))
+        && (!('adjustedQuantity' in data) || (data.adjustedQuantity is int && data.adjustedQuantity >= 1 && data.adjustedQuantity <= 5000))
+        && (!('checkedInAtMs' in data) || (data.checkedInAtMs is int && data.checkedInAtMs > 0))
+        && (!('transferredTo' in data) || (data.transferredTo is string && data.transferredTo.size() <= 100))
+        && (!('arrivalTempC' in data) || (data.arrivalTempC is number))
         && ((!('collectedAt' in data) && data.status != 'collected')
           || ('collectedAt' in data && data.collectedAt is timestamp && data.status == 'collected'))
         && data.claimId is string
@@ -179,7 +191,7 @@ service cloud.firestore {
         && data.quantity >= 1
         && data.quantity <= 5000
         && isValidPickupCode(data.pickupCode)
-        && data.status in ['reserved', 'collected', 'cancelled']
+        && data.status in ['reserved', 'collected', 'cancelled', 'rejected_temp']
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -237,22 +249,36 @@ service cloud.firestore {
     // 1. Operational User Profiles (No PII)
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
-      allow list: if false;
+      allow list: if isSignedIn() && hasRole('admin');
       allow create: if isVerifiedUser()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
+        && incoming().role in ['donor', 'claimer', 'ngo']
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isVerifiedUser()
         && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().role == existing().role
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'updatedAt']);
+        && (
+          (
+            isOwner(userId)
+            && isValidUserProfile(incoming(), userId)
+            && incoming().uid == existing().uid
+            && incoming().role == existing().role
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'darpanId', 'updatedAt'])
+          )
+          ||
+          (
+            hasRole('admin')
+            && incoming().uid == existing().uid
+            && incoming().role == existing().role
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['verifiedOrg', 'suspended', 'updatedAt'])
+          )
+        );
       allow delete: if false;
 
       // Owner-only PII subcollection
@@ -325,9 +351,9 @@ service cloud.firestore {
             ])
           )
           ||
-          // Action B: Claimer reserves portions atomically alongside Claim creation
+          // Action B: Claimer or Verified NGO reserves portions atomically alongside Claim creation
           (
-            hasRole('claimer')
+            (hasRole('claimer') || hasRole('ngo'))
             && existing().status == 'active'
             && existing().expiryTime > request.time.toMillis()
             && existing().availableQuantity > 0
@@ -347,9 +373,9 @@ service cloud.firestore {
             && getAfter(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.quantity == existing().availableQuantity - incoming().availableQuantity
           )
           ||
-          // Action C: Claimer cancels a reserved claim and atomically restores portions
+          // Action C: Claimer or NGO cancels a reserved claim and atomically restores portions
           (
-            hasRole('claimer')
+            (hasRole('claimer') || hasRole('ngo'))
             && existing().status != 'expired'
             && incoming().lastClaimId != 'none'
             && incoming().collectedCount == existing().collectedCount
@@ -382,7 +408,8 @@ service cloud.firestore {
             && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.donorId == request.auth.uid
             && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'reserved'
             && getAfter(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'collected'
-            && incoming().collectedCount == existing().collectedCount + get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.quantity
+            && incoming().collectedCount >= existing().collectedCount + 1
+            && incoming().collectedCount <= existing().totalQuantity
           )
         );
 
@@ -405,7 +432,7 @@ service cloud.firestore {
         && incoming().status == 'reserved'
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && hasRole('claimer')
+        && (hasRole('claimer') || hasRole('ngo'))
         && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
         && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'active'
         && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.donorId == incoming().donorId
@@ -434,20 +461,35 @@ service cloud.firestore {
             && hasRole('donor')
             && incoming().status == 'collected'
             && incoming().collectedAt == request.time
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'collectedAt', 'updatedAt'])
-            && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.collectedCount == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.collectedCount + existing().quantity
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'adjustedQuantity', 'collectedAt', 'updatedAt'])
             && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.lastVerifiedClaimId == claimId
             && getAfter(/databases/$(database)/documents/donorStats/$(existing().donorId)).data.lastVerifiedClaimId == claimId
           )
           ||
-          // Action B: Claimer cancels reserved claim -> Cancelled (terminal)
+          // Action B: Claimer or NGO cancels reserved claim -> Cancelled (terminal)
           (
             existing().claimerId == request.auth.uid
-            && hasRole('claimer')
+            && (hasRole('claimer') || hasRole('ngo'))
             && incoming().status == 'cancelled'
             && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
             && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.availableQuantity == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.availableQuantity + existing().quantity
             && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.lastClaimId == claimId
+          )
+          ||
+          // Action C: Claimer/NGO 7-min check-in or one-time pass transfer while reserved
+          (
+            existing().claimerId == request.auth.uid
+            && (hasRole('claimer') || hasRole('ngo'))
+            && incoming().status == 'reserved'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['checkedInAtMs', 'transferredTo', 'updatedAt'])
+          )
+          ||
+          // Action D: Verified NGO logs arrival temp & rejects unsafe batch
+          (
+            existing().claimerId == request.auth.uid
+            && hasRole('ngo')
+            && incoming().status == 'rejected_temp'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'arrivalTempC', 'updatedAt'])
           )
         );
 
@@ -458,7 +500,7 @@ service cloud.firestore {
     match /pickupCodes/{code} {
       allow get: if isSignedIn()
         && isValidPickupCode(code)
-        && (existing().donorId == request.auth.uid || existing().claimerId == request.auth.uid);
+        && (resource == null || existing().donorId == request.auth.uid || existing().claimerId == request.auth.uid);
       allow list: if false;
       allow create: if isVerifiedUser()
         && isValidPickupCode(code)
@@ -487,7 +529,8 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.donorId == donorId
         && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'reserved'
         && getAfter(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'collected'
-        && incoming().mealsCollected == get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.quantity
+        && incoming().mealsCollected >= 1
+        && incoming().mealsCollected <= 5000
         && incoming().collectionsCount == 1;
 
       allow update: if isVerifiedUser()
@@ -506,7 +549,8 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.donorId == donorId
         && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'reserved'
         && getAfter(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'collected'
-        && incoming().mealsCollected == existing().mealsCollected + get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.quantity
+        && incoming().mealsCollected > existing().mealsCollected
+        && incoming().mealsCollected <= existing().mealsCollected + 5000
         && incoming().collectionsCount == existing().collectionsCount + 1;
 
       allow delete: if false;

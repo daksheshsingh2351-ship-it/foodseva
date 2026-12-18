@@ -55,7 +55,15 @@ function mapListingDoc(data: Record<string, unknown>): FoodListing {
     availableQuantity: Number(data.availableQuantity ?? 0),
     collectedCount: Number(data.collectedCount ?? 0),
     category: data.category === "non-veg" ? "non-veg" : "veg",
+    venueMode: data.venueMode === "enterprise_bulk" ? "enterprise_bulk" : "open",
+    packaging:
+      data.packaging === "byo_dabba" || data.packaging === "bulk_vessels"
+        ? data.packaging
+        : "pre_packed",
+    neighborhood: typeof data.neighborhood === "string" ? data.neighborhood : undefined,
     location: String(data.location ?? ""),
+    serviceGateNotes:
+      typeof data.serviceGateNotes === "string" ? data.serviceGateNotes : undefined,
     expiryTime: Number(data.expiryTime ?? 0),
     allergenStatus:
       data.allergenStatus === "known" || data.allergenStatus === "none-known"
@@ -105,11 +113,18 @@ export async function fetchUserProfile(uid: string): Promise<UserProfile | null>
     const snap = await getDoc(doc(db, "users", uid));
     if (!snap.exists()) return null;
     const d = snap.data();
+    const role: UserRole =
+      d.role === "donor" || d.role === "ngo" || d.role === "admin"
+        ? d.role
+        : "claimer";
     return {
       uid: String(d.uid),
       displayName: String(d.displayName),
       organization: String(d.organization ?? ""),
-      role: d.role === "donor" ? "donor" : "claimer",
+      role,
+      darpanId: typeof d.darpanId === "string" ? d.darpanId : undefined,
+      verifiedOrg: Boolean(d.verifiedOrg),
+      suspended: Boolean(d.suspended),
       createdAtMs: toMillis(d.createdAt),
       updatedAtMs: toMillis(d.updatedAt),
     };
@@ -124,6 +139,7 @@ export async function createUserProfile(params: {
   displayName: string;
   organization: string;
   role: UserRole;
+  darpanId?: string;
 }): Promise<UserProfile> {
   const validation = validateProfileInput(params.displayName, params.organization);
   if (!validation.valid) {
@@ -133,19 +149,25 @@ export async function createUserProfile(params: {
   const cleanName = sanitizeText(params.displayName, BLUEPRINT_LIMITS.DISPLAY_NAME_MAX);
   const cleanOrg = sanitizeText(params.organization, BLUEPRINT_LIMITS.ORGANIZATION_MAX);
   const cleanEmail = sanitizeText(params.email, 254);
+  const cleanDarpan = params.darpanId ? sanitizeText(params.darpanId, 60) : "";
 
   const batch = writeBatch(db);
   const userRef = doc(db, "users", params.uid);
   const privateRef = doc(db, "users", params.uid, "private", "info");
 
-  batch.set(userRef, {
+  const profilePayload: Record<string, unknown> = {
     uid: params.uid,
     displayName: cleanName,
     organization: cleanOrg,
     role: params.role,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
-  });
+  };
+  if (cleanDarpan) {
+    profilePayload.darpanId = cleanDarpan;
+  }
+
+  batch.set(userRef, profilePayload);
 
   batch.set(privateRef, {
     uid: params.uid,
@@ -165,9 +187,65 @@ export async function createUserProfile(params: {
     displayName: cleanName,
     organization: cleanOrg,
     role: params.role,
+    darpanId: cleanDarpan || undefined,
     createdAtMs: now,
     updatedAtMs: now,
   };
+}
+
+export function subscribeAllUsersForAdmin(
+  onData: (users: UserProfile[]) => void,
+  onError: (err: Error) => void,
+): Unsubscribe {
+  const path = "users";
+  const q = query(collection(db, path), limit(100));
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: UserProfile[] = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        const role: UserRole =
+          d.role === "donor" || d.role === "ngo" || d.role === "admin"
+            ? d.role
+            : "claimer";
+        return {
+          uid: String(d.uid),
+          displayName: String(d.displayName ?? "User"),
+          organization: String(d.organization ?? ""),
+          role,
+          darpanId: typeof d.darpanId === "string" ? d.darpanId : undefined,
+          verifiedOrg: Boolean(d.verifiedOrg),
+          suspended: Boolean(d.suspended),
+          createdAtMs: toMillis(d.createdAt),
+          updatedAtMs: toMillis(d.updatedAt),
+        };
+      });
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (e) {
+        onError(e instanceof Error ? e : new Error(String(e)));
+      }
+    },
+  );
+}
+
+export async function updateUserTrustStatusInFirestore(params: {
+  uid: string;
+  verifiedOrg?: boolean;
+  suspended?: boolean;
+}): Promise<void> {
+  const path = `users/${params.uid}`;
+  const patch: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (typeof params.verifiedOrg === "boolean") patch.verifiedOrg = params.verifiedOrg;
+  if (typeof params.suspended === "boolean") patch.suspended = params.suspended;
+  try {
+    await updateDoc(doc(db, "users", params.uid), patch);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
 }
 
 export function subscribeActiveListings(
@@ -347,7 +425,11 @@ export async function createFoodListingInFirestore(params: {
     availableQuantity: validation.parsedQuantity,
     collectedCount: 0,
     category: params.draft.category as FoodCategory,
+    venueMode: params.draft.venueMode ?? "open",
+    packaging: params.draft.packaging ?? "pre_packed",
+    neighborhood: params.draft.neighborhood ?? "Kandivali West",
     location: sanitizeText(params.draft.location, BLUEPRINT_LIMITS.LOCATION_MAX),
+    serviceGateNotes: sanitizeText(params.draft.serviceGateNotes ?? "", 200),
     expiryTime: validation.parsedExpiryMs,
     allergenStatus: params.draft.allergenStatus,
     allergens: cleanAllergens,
@@ -433,6 +515,14 @@ export async function reserveFoodPortionsInFirestore(params: {
       if (listing.expiryTime <= now) {
         throw new Error("This listing has expired and cannot be reserved.");
       }
+      if (params.claimer.role === "claimer") {
+        if (listing.venueMode === "enterprise_bulk") {
+          throw new Error("Enterprise bulk batches are reserved exclusively for Verified NGOs.");
+        }
+        if (params.requestedQuantity > 4) {
+          throw new Error("Individual claimers can reserve 1 to 4 portions per meal window.");
+        }
+      }
       if (listing.availableQuantity < params.requestedQuantity) {
         throw new Error(
           listing.availableQuantity === 0
@@ -445,10 +535,14 @@ export async function reserveFoodPortionsInFirestore(params: {
       let uniqueCode = "";
       for (let attempt = 0; attempt < 5; attempt++) {
         const candidate = generatePickupCode();
-        const codeSnap = await tx.get(doc(db, "pickupCodes", candidate));
-        if (!codeSnap.exists()) {
-          uniqueCode = candidate;
-          break;
+        try {
+          const codeSnap = await tx.get(doc(db, "pickupCodes", candidate));
+          if (!codeSnap.exists()) {
+            uniqueCode = candidate;
+            break;
+          }
+        } catch {
+          // Existing code owned by another user triggers permission-denied on get; retry with a new candidate
         }
       }
       if (!uniqueCode) {
@@ -476,8 +570,10 @@ export async function reserveFoodPortionsInFirestore(params: {
         donorId: listing.donorId,
         claimerId: params.claimer.uid,
         claimerName: cleanClaimerName,
+        claimerRole: params.claimer.role === "ngo" ? "ngo" : "claimer",
         foodName: listing.foodName,
         location: listing.location,
+        serviceGateNotes: listing.serviceGateNotes ?? "",
         category: listing.category,
         expiryTime: listing.expiryTime,
         quantity: params.requestedQuantity,
@@ -580,9 +676,53 @@ export async function cancelClaimInFirestore(params: {
   }
 }
 
+export async function checkInClaimInFirestore(claimId: string): Promise<void> {
+  const path = `claims/${claimId}`;
+  try {
+    await updateDoc(doc(db, "claims", claimId), {
+      checkedInAtMs: Date.now(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function transferClaimInFirestore(
+  claimId: string,
+  recipientName: string,
+): Promise<void> {
+  const path = `claims/${claimId}`;
+  try {
+    await updateDoc(doc(db, "claims", claimId), {
+      transferredTo: sanitizeText(recipientName, 100),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function rejectTempClaimInFirestore(
+  claimId: string,
+  arrivalTempC: number,
+): Promise<void> {
+  const path = `claims/${claimId}`;
+  try {
+    await updateDoc(doc(db, "claims", claimId), {
+      status: "rejected_temp",
+      arrivalTempC,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 export async function verifyPickupCodeInFirestore(params: {
   donor: UserProfile;
   rawCode: string;
+  adjustedQuantity?: number;
 }): Promise<{ claim: ClaimRecord }> {
   const code = normalizePickupCode(params.rawCode);
   if (!isValidPickupCodeFormat(code)) {
@@ -642,14 +782,22 @@ export async function verifyPickupCodeInFirestore(params: {
         throw new Error("This reservation was cancelled and cannot be collected.");
       }
 
+      const deliveredQty =
+        typeof params.adjustedQuantity === "number" &&
+        Number.isInteger(params.adjustedQuantity) &&
+        params.adjustedQuantity > 0
+          ? params.adjustedQuantity
+          : claim.quantity;
+
       tx.update(claimRef, {
         status: "collected",
+        adjustedQuantity: deliveredQty,
         collectedAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });
 
       tx.update(listingRef, {
-        collectedCount: listing.collectedCount + claim.quantity,
+        collectedCount: listing.collectedCount + deliveredQty,
         lastVerifiedClaimId: claimId,
         updatedAt: serverTimestamp(),
       });
@@ -662,7 +810,7 @@ export async function verifyPickupCodeInFirestore(params: {
           donorId: params.donor.uid,
           donorName,
           donorOrganization: donorOrg,
-          mealsCollected: claim.quantity,
+          mealsCollected: deliveredQty,
           collectionsCount: 1,
           lastVerifiedClaimId: claimId,
           createdAt: serverTimestamp(),
@@ -673,7 +821,7 @@ export async function verifyPickupCodeInFirestore(params: {
         tx.update(statRef, {
           donorName,
           donorOrganization: donorOrg,
-          mealsCollected: Number(existingStats.mealsCollected ?? 0) + claim.quantity,
+          mealsCollected: Number(existingStats.mealsCollected ?? 0) + deliveredQty,
           collectionsCount: Number(existingStats.collectionsCount ?? 0) + 1,
           lastVerifiedClaimId: claimId,
           updatedAt: serverTimestamp(),
@@ -682,6 +830,7 @@ export async function verifyPickupCodeInFirestore(params: {
 
       verifiedClaim = {
         ...claim,
+        adjustedQuantity: deliveredQty,
         status: "collected",
         collectedAtMs: Date.now(),
         updatedAtMs: Date.now(),

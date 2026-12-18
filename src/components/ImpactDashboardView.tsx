@@ -29,10 +29,10 @@ export const ImpactDashboardView: React.FC<ImpactDashboardViewProps> = ({
         </p>
       </div>
 
-      {/* KPI Strip */}
+      {/* KPI Strip (Meals + Weight Saved + CO2 Prevented + Live Batches) */}
       <section
         aria-label="Verified rescue metrics"
-        className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"
+        className="grid grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4"
       >
         <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-5 space-y-1">
           <p className="text-xs font-medium text-[var(--color-text-muted)]">
@@ -43,6 +43,24 @@ export const ImpactDashboardView: React.FC<ImpactDashboardViewProps> = ({
             className="text-3xl font-bold font-mono-tabular text-[var(--color-primary)]"
           >
             {summary.mealsCollected}
+          </p>
+        </div>
+
+        <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-5 space-y-1">
+          <p className="text-xs font-medium text-[var(--color-text-muted)]">
+            Food Weight Saved
+          </p>
+          <p className="text-3xl font-bold font-mono-tabular text-[var(--color-text)]">
+            {(summary.mealsCollected * 0.42).toFixed(1)} kg
+          </p>
+        </div>
+
+        <div className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-5 space-y-1">
+          <p className="text-xs font-medium text-[var(--color-text-muted)]">
+            CO2 Emissions Prevented
+          </p>
+          <p className="text-3xl font-bold font-mono-tabular text-[var(--color-primary)]">
+            {(summary.mealsCollected * 1.05).toFixed(1)} kg
           </p>
         </div>
 
@@ -129,6 +147,42 @@ export const ImpactDashboardView: React.FC<ImpactDashboardViewProps> = ({
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+      </section>
+
+      {/* Free Kitchen Surplus Insights (SRS 3.5 / FR-12) */}
+      <section className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-5 space-y-3">
+        <div>
+          <h2 className="text-base font-bold text-[var(--color-text)]">
+            Free Kitchen Surplus Insights
+          </h2>
+          <p className="text-xs text-[var(--color-text-muted)] mt-0.5">
+            Tracks most frequently overproduced dishes so kitchens can calibrate prep quantities over time.
+          </p>
+        </div>
+        {listings.length === 0 ? (
+          <p className="text-xs text-[var(--color-text-muted)]">
+            Surplus pattern insights appear as batches are logged across Mumbai venues.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+            {listings.slice(0, 6).map((item) => (
+              <div
+                key={item.listingId}
+                className="p-3.5 rounded-lg bg-[var(--color-canvas)] border border-[var(--color-border)] space-y-1"
+              >
+                <p className="text-xs font-semibold text-[var(--color-text)] truncate">
+                  {item.foodName}
+                </p>
+                <p className="text-[11px] text-[var(--color-text-muted)] truncate">
+                  {item.donorOrganization || item.donorName}
+                </p>
+                <p className="text-[11px] font-mono-tabular text-[var(--color-primary)]">
+                  {item.totalQuantity} portions logged · {item.collectedCount} verified
+                </p>
+              </div>
+            ))}
           </div>
         )}
       </section>

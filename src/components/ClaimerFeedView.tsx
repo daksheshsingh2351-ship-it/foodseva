@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Clock, MapPin, Search, X } from "lucide-react";
 import {
   ALLOWED_ALLERGENS,
@@ -6,12 +6,25 @@ import {
   type ClaimRecord,
   type FoodCategory,
   type FoodListing,
+  type PackagingFormat,
 } from "../types/secondserve";
 import { filterAndSortFeed, formatRemainingTime } from "../utils/rescueEngine";
+import { getFoodImageUrl } from "../utils/foodImages";
+import type { AppLanguage } from "../utils/i18n";
+import { FoodDietBadge } from "./FoodDietBadge";
+
+export interface VoiceFeedFilterPatch {
+  searchQuery?: string;
+  category?: "all" | FoodCategory;
+  clear?: boolean;
+  nonce: number;
+}
 
 interface ClaimerFeedViewProps {
   listings: FoodListing[];
   loading: boolean;
+  language?: AppLanguage;
+  voiceFilter?: VoiceFeedFilterPatch | null;
   onReserve: (listingId: string, quantity: number) => Promise<ClaimRecord>;
   onGoToClaims: () => void;
 }
@@ -19,13 +32,73 @@ interface ClaimerFeedViewProps {
 export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
   listings,
   loading,
+  language = "en",
+  voiceFilter = null,
   onReserve,
   onGoToClaims,
 }) => {
+  const [translatedMap, setTranslatedMap] = useState<
+    Record<string, { foodName: string; description: string }>
+  >({});
   const [searchQuery, setSearchQuery] = useState("");
   const [category, setCategory] = useState<"all" | FoodCategory>("all");
+  const [packagingFilter, setPackagingFilter] = useState<"all" | PackagingFormat>("all");
   const [excludedAllergens, setExcludedAllergens] = useState<AllergenTag[]>([]);
   const [hideUnknownAllergens, setHideUnknownAllergens] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNowMs(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (language === "en" || listings.length === 0) {
+      setTranslatedMap({});
+      return;
+    }
+    let active = true;
+    fetch("/api/translate-listings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        targetLang: language,
+        items: listings.slice(0, 12).map((l) => ({
+          id: l.listingId,
+          foodName: l.foodName,
+          description: l.description,
+        })),
+      }),
+    })
+      .then((r) => r.json())
+      .then((data: { ok?: boolean; translations?: Record<string, { foodName: string; description: string }> }) => {
+        if (active && data.ok && data.translations) {
+          setTranslatedMap(data.translations);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [language, listings]);
+
+  useEffect(() => {
+    if (!voiceFilter) return;
+    if (voiceFilter.clear) {
+      setSearchQuery("");
+      setCategory("all");
+      setExcludedAllergens([]);
+      setHideUnknownAllergens(false);
+      return;
+    }
+    if (typeof voiceFilter.searchQuery === "string") {
+      setSearchQuery(voiceFilter.searchQuery);
+    }
+    if (voiceFilter.category) {
+      setCategory(voiceFilter.category);
+    }
+  }, [voiceFilter]);
 
   const [selectedListing, setSelectedListing] = useState<FoodListing | null>(null);
   const [reserveQty, setReserveQty] = useState<string>("1");
@@ -35,13 +108,30 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
 
   const filteredListings = useMemo(
     () =>
-      filterAndSortFeed(listings, {
-        searchQuery,
-        category,
-        excludeAllergens: excludedAllergens,
-        hideUnknownAllergens,
+      filterAndSortFeed(
+        listings,
+        {
+          searchQuery,
+          category,
+          excludeAllergens: excludedAllergens,
+          hideUnknownAllergens,
+        },
+        nowMs,
+      ).filter((l) => {
+        if (packagingFilter !== "all" && (l.packaging ?? "pre_packed") !== packagingFilter) {
+          return false;
+        }
+        return true;
       }),
-    [listings, searchQuery, category, excludedAllergens, hideUnknownAllergens],
+    [
+      listings,
+      searchQuery,
+      category,
+      packagingFilter,
+      excludedAllergens,
+      hideUnknownAllergens,
+      nowMs,
+    ],
   );
 
   const toggleAllergenExclusion = (tag: AllergenTag) => {
@@ -103,18 +193,18 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
         </p>
       </div>
 
-      {/* Filter & Search Bar */}
+      {/* Compact 2-Row Filter & Search Bar */}
       <section
         aria-label="Filter food listings"
-        className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 sm:p-5 space-y-4"
+        className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-4 space-y-3"
       >
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-          <div className="md:col-span-6 relative">
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+          <div className="md:col-span-5 relative">
             <label htmlFor="feed-search" className="sr-only">
               Search surplus food by dish, location, or donor
             </label>
             <Search
-              className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="w-4 h-4 text-[var(--color-text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
               aria-hidden="true"
             />
             <input
@@ -122,21 +212,21 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
               type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search dish, canteen, or pickup hall..."
-              className="w-full pl-10 pr-3.5 py-2.5 text-sm bg-[var(--color-canvas)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
+              placeholder="Search dish, canteen, or area..."
+              className="w-full pl-9 pr-3 py-2 text-sm bg-[var(--color-canvas)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]"
             />
           </div>
 
           <div
             role="group"
             aria-label="Dietary category filter"
-            className="md:col-span-6 flex items-center gap-1 p-1 bg-[var(--color-surface-subtle)] rounded-lg"
+            className="md:col-span-4 flex items-center gap-1 p-1 bg-[var(--color-surface-subtle)] rounded-lg"
           >
             {(
               [
-                { value: "all", label: "All Meals" },
-                { value: "veg", label: "Vegetarian" },
-                { value: "non-veg", label: "Non-Vegetarian" },
+                { value: "all", label: "All" },
+                { value: "veg", label: "Veg" },
+                { value: "non-veg", label: "Non-Veg" },
               ] as const
             ).map((opt) => (
               <button
@@ -144,7 +234,7 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
                 type="button"
                 onClick={() => setCategory(opt.value)}
                 aria-pressed={category === opt.value}
-                className={`flex-1 py-2 px-3 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
+                className={`flex-1 py-1.5 px-2.5 text-xs font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                   category === opt.value
                     ? "bg-[var(--color-surface)] text-[var(--color-text)] shadow-xs"
                     : "text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
@@ -154,14 +244,28 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
               </button>
             ))}
           </div>
+
+          <div className="md:col-span-3 flex items-center gap-2">
+            <select
+              aria-label="Packaging format"
+              value={packagingFilter}
+              onChange={(e) => setPackagingFilter(e.target.value as "all" | PackagingFormat)}
+              className="w-full px-2.5 py-2 text-xs bg-[var(--color-canvas)] border border-[var(--color-border)] rounded-lg text-[var(--color-text)]"
+            >
+              <option value="all">All Packaging</option>
+              <option value="pre_packed">Pre-Packed</option>
+              <option value="byo_dabba">BYO Dabba</option>
+              <option value="bulk_vessels">Bulk Vessels</option>
+            </select>
+          </div>
         </div>
 
-        <div className="pt-3 border-t border-[var(--color-border)] flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-[var(--color-text-muted)] mr-1">
-              Exclude allergens:
+        <div className="pt-2.5 border-t border-[var(--color-border)] flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs font-medium text-[var(--color-text-muted)] mr-0.5">
+              Exclude:
             </span>
-            {ALLOWED_ALLERGENS.slice(0, 7).map((tag) => {
+            {ALLOWED_ALLERGENS.slice(0, 6).map((tag) => {
               const active = excludedAllergens.includes(tag);
               return (
                 <button
@@ -169,10 +273,10 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
                   type="button"
                   onClick={() => toggleAllergenExclusion(tag)}
                   aria-pressed={active}
-                  className={`px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer capitalize whitespace-nowrap ${
+                  className={`px-2 py-1 text-xs font-medium rounded-md border transition-colors cursor-pointer capitalize whitespace-nowrap ${
                     active
                       ? "border-[var(--color-primary)] bg-[var(--color-primary-soft)] text-[var(--color-primary)]"
-                      : "border-[var(--color-border)] bg-[var(--color-surface)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
+                      : "border-[var(--color-border)] bg-[var(--color-canvas)] text-[var(--color-text-muted)] hover:text-[var(--color-text)]"
                   }`}
                 >
                   No {tag}
@@ -186,9 +290,9 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
               type="checkbox"
               checked={hideUnknownAllergens}
               onChange={(e) => setHideUnknownAllergens(e.target.checked)}
-              className="w-4 h-4 accent-[var(--color-primary)] rounded cursor-pointer"
+              className="w-3.5 h-3.5 accent-[var(--color-primary)] rounded cursor-pointer"
             />
-            <span>Hide listings with unknown allergens</span>
+            <span>Hide unknown allergens</span>
           </label>
         </div>
       </section>
@@ -235,56 +339,63 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
           {filteredListings.map((listing) => {
             const msLeft = listing.expiryTime - Date.now();
             const isUrgent = msLeft > 0 && msLeft <= 60 * 60 * 1000;
+            const tr = translatedMap[listing.listingId];
+            const displayFoodName = tr?.foodName || listing.foodName;
+            const displayDescription = tr?.description || listing.description;
 
             return (
               <article
                 key={listing.listingId}
-                className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl p-5 flex flex-col justify-between gap-4 hover:border-[var(--color-border-strong)] transition-colors"
+                className="bg-[var(--color-surface)] border border-[var(--color-border)] rounded-xl overflow-hidden flex flex-col justify-between hover:border-[var(--color-border-strong)] hover:shadow-md hover:-translate-y-0.5 transition-all duration-200"
               >
-                <div className="space-y-2.5">
-                  <div className="flex items-start justify-between gap-3">
+                <div className="relative h-44 bg-[var(--color-surface-subtle)] overflow-hidden">
+                  <img
+                    src={getFoodImageUrl(listing)}
+                    alt={displayFoodName}
+                    loading="lazy"
+                    decoding="async"
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute top-3 left-3">
+                    <FoodDietBadge category={listing.category} />
+                  </div>
+                  <span className="absolute bottom-3 right-3 px-2.5 py-1 rounded-md bg-stone-950/80 text-white text-xs font-semibold font-mono-tabular">
+                    {listing.availableQuantity} left
+                  </span>
+                </div>
+
+                <div className="p-5 flex-1 flex flex-col justify-between gap-4">
+                  <div className="space-y-2">
                     <h2 className="text-base font-bold text-[var(--color-text)] leading-snug">
-                      {listing.foodName}
+                      {displayFoodName}
                     </h2>
-                    <span className="text-sm font-semibold font-mono-tabular text-[var(--color-primary)] whitespace-nowrap shrink-0">
-                      {listing.availableQuantity} left
-                    </span>
-                  </div>
 
-                  {/* Unboxed inline metadata per Zero-Pill Discipline */}
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-text-muted)]">
-                    <span className="font-medium text-[var(--color-text)]">
-                      {listing.category === "veg" ? "Vegetarian" : "Non-Vegetarian"}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {listing.donorOrganization || listing.donorName}
-                    </span>
-                    <span aria-hidden="true">·</span>
-                    <span
-                      className={`inline-flex items-center gap-1 font-medium tabular-nums ${
-                        isUrgent ? "text-[var(--color-warning)]" : ""
-                      }`}
-                    >
-                      <Clock className="w-3.5 h-3.5" aria-hidden="true" />
-                      {formatRemainingTime(listing.expiryTime)}
-                    </span>
-                  </div>
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[var(--color-text-muted)]">
+                      <span>{listing.donorOrganization || listing.donorName}</span>
+                      <span aria-hidden="true">·</span>
+                      <span
+                        className={`inline-flex items-center gap-1 font-medium tabular-nums ${
+                          isUrgent ? "text-[var(--color-warning)]" : ""
+                        }`}
+                      >
+                        <Clock className="w-3.5 h-3.5" aria-hidden="true" />
+                        {formatRemainingTime(listing.expiryTime)}
+                      </span>
+                    </div>
 
-                  {listing.description && (
-                    <p className="text-sm text-[var(--color-text-muted)] line-clamp-2">
-                      {listing.description}
-                    </p>
-                  )}
+                    {displayDescription && (
+                      <p className="text-xs text-[var(--color-text-muted)] line-clamp-2">
+                        {displayDescription}
+                      </p>
+                    )}
 
-                  <div className="pt-1 space-y-1 text-xs text-[var(--color-text-muted)]">
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center gap-1.5 text-xs text-[var(--color-text-muted)]">
                       <MapPin className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                       <span className="truncate">{listing.location}</span>
                     </div>
 
                     {listing.allergenStatus === "known" && (
-                      <p>
+                      <p className="text-xs text-[var(--color-text-muted)]">
                         Allergens:{" "}
                         <span className="font-medium text-[var(--color-text)] capitalize">
                           {listing.allergens.join(", ") || listing.allergenNotes}
@@ -292,28 +403,29 @@ export const ClaimerFeedView: React.FC<ClaimerFeedViewProps> = ({
                       </p>
                     )}
                     {listing.allergenStatus === "unknown" && (
-                      <p className="inline-flex items-center gap-1.5 text-[var(--color-warning)] font-medium">
+                      <p className="inline-flex items-center gap-1.5 text-xs text-[var(--color-warning)] font-medium">
                         <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         Allergens unknown — verify at pickup
                       </p>
                     )}
-                    {listing.allergenStatus === "none-known" && (
-                      <p>Allergens: None reported by donor</p>
-                    )}
                   </div>
-                </div>
 
-                <div className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-3">
-                  <span className="text-xs text-[var(--color-text-muted)] tabular-nums">
-                    {listing.availableQuantity} of {listing.totalQuantity} portions open
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => openDetail(listing)}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0"
-                  >
-                    Reserve Portions
-                  </button>
+                  <div className="pt-3 border-t border-[var(--color-border)] flex items-center justify-between gap-3">
+                    <span className="text-xs font-medium text-[var(--color-text-muted)]">
+                      {listing.packaging === "byo_dabba"
+                        ? "BYO Dabba"
+                        : listing.packaging === "bulk_vessels"
+                          ? "Bulk Vessels"
+                          : "Pre-Packed"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => openDetail(listing)}
+                      className="px-4 py-2 text-xs font-semibold text-white bg-[var(--color-primary)] hover:bg-[var(--color-primary-hover)] rounded-lg cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                    >
+                      Reserve Portions
+                    </button>
+                  </div>
                 </div>
               </article>
             );

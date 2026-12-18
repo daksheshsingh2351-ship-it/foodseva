@@ -151,11 +151,15 @@ export function validateListingDraft(
 }
 
 export function normalizePickupCode(raw: string): string {
-  const cleaned = raw.trim().toUpperCase().replace(/\s+/g, "");
-  if (cleaned.startsWith("SS") && !cleaned.startsWith("SS-") && cleaned.length === 8) {
-    return `SS-${cleaned.slice(2)}`;
+  const withoutPrefix = raw.trim().toUpperCase().replace(/^CODE\s*:\s*/i, "");
+  const alphanumeric = withoutPrefix.replace(/[^A-Z0-9]/g, "");
+  if (alphanumeric.startsWith("SS") && alphanumeric.length === 8) {
+    return `SS-${alphanumeric.slice(2)}`;
   }
-  return cleaned;
+  if (alphanumeric.length === 6) {
+    return `SS-${alphanumeric}`;
+  }
+  return withoutPrefix.replace(/\s+/g, "");
 }
 
 export function isValidPickupCodeFormat(code: string): boolean {

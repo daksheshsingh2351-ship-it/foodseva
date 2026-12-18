@@ -1,0 +1,24 @@
+{
+  "name": "SecondServe — Food for Everyone",
+  "short_name": "SecondServe",
+  "description": "Free Mumbai surplus food rescue platform connecting canteens, hotels, students, and verified NGOs.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f7f5f0",
+  "theme_color": "#233d2c",
+  "icons": [
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

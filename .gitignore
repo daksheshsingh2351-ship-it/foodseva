@@ -1,8 +1,27 @@
+# Dependencies & Build
 node_modules/
-build/
 dist/
+build/
 coverage/
-.DS_Store
-*.log
-.env*
+server.js
+
+# Environment & Secrets (never commit API keys)
+.env
+.env.*
 !.env.example
+
+# Firebase & Local Emulator Artifacts
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# IDE, OS & Agent Workspace Metadata
+.vscode/
+.agents/
+.antigravity/
+.aistudio/
+.DS_Store
+Thumbs.db
+*.log
+npm-debug.log*

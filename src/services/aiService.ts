@@ -17,7 +17,7 @@ export async function extractListingFromMessage(
   message: string,
 ): Promise<ExtractListingResponse> {
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 9000);
+  const timeoutId = setTimeout(() => controller.abort(), 14000);
   try {
     const res = await fetch("/api/extract-listing", {
       method: "POST",

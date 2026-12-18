@@ -1,6 +1,1 @@
-{
-  "name": "SecondServe",
-  "description": "Surplus food rescue coordination platform connecting canteens and event organisers with students and NGOs.",
-  "requestFramePermissions": [],
-  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
-}
+{"name":"SecondServe","description":"Surplus food rescue coordination platform connecting canteens and event organisers with students and NGOs.","requestFramePermissions":[],"majorCapabilities":["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]}
