@@ -1,0 +1,515 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: deny all unmatched paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Global Primitives
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidPickupCode(code) {
+      return code is string && code.size() == 9 && code.matches('^SS-[A-Z0-9]{6}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return request.auth.uid == userId;
+    }
+
+    function hasRole(role) {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == role;
+    }
+
+    // -------------------------------------------------------------------------
+    // Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'organization', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'organization', 'role', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 100
+        && data.organization is string
+        && data.organization.size() <= 120
+        && data.role in ['donor', 'claimer']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'createdAt'])
+        && data.uid is string
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 254
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFoodListing(data, listingId) {
+      return data.keys().hasAll([
+          'listingId', 'donorId', 'donorName', 'donorOrganization',
+          'foodName', 'description', 'totalQuantity', 'availableQuantity',
+          'collectedCount', 'category', 'location', 'expiryTime',
+          'allergenStatus', 'allergens', 'allergenNotes', 'aiAssisted',
+          'donorConfirmed', 'status', 'lastClaimId', 'lastVerifiedClaimId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'listingId', 'donorId', 'donorName', 'donorOrganization',
+          'foodName', 'description', 'totalQuantity', 'availableQuantity',
+          'collectedCount', 'category', 'location', 'expiryTime',
+          'allergenStatus', 'allergens', 'allergenNotes', 'aiAssisted',
+          'donorConfirmed', 'status', 'lastClaimId', 'lastVerifiedClaimId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.listingId is string
+        && data.listingId == listingId
+        && isValidId(data.listingId)
+        && data.donorId is string
+        && isValidId(data.donorId)
+        && data.donorName is string
+        && data.donorName.size() >= 1
+        && data.donorName.size() <= 100
+        && data.donorOrganization is string
+        && data.donorOrganization.size() <= 120
+        && data.foodName is string
+        && data.foodName.size() >= 2
+        && data.foodName.size() <= 140
+        && data.description is string
+        && data.description.size() <= 600
+        && data.totalQuantity is int
+        && data.totalQuantity >= 1
+        && data.totalQuantity <= 5000
+        && data.availableQuantity is int
+        && data.availableQuantity >= 0
+        && data.availableQuantity <= data.totalQuantity
+        && data.collectedCount is int
+        && data.collectedCount >= 0
+        && data.collectedCount <= data.totalQuantity
+        && data.category in ['veg', 'non-veg']
+        && data.location is string
+        && data.location.size() >= 2
+        && data.location.size() <= 160
+        && data.expiryTime is int
+        && data.expiryTime > 0
+        && data.allergenStatus in ['known', 'none-known', 'unknown']
+        && data.allergens is list
+        && data.allergens.size() <= 10
+        && data.allergens.hasOnly(['dairy', 'nuts', 'peanuts', 'gluten', 'soy', 'eggs', 'shellfish', 'sesame', 'mustard', 'other'])
+        && (data.allergens.size() == 0 || data.allergens[0] is string)
+        && data.allergenNotes is string
+        && data.allergenNotes.size() <= 200
+        && data.aiAssisted is bool
+        && data.donorConfirmed is bool
+        && data.donorConfirmed == true
+        && data.status in ['active', 'closed', 'expired']
+        && data.lastClaimId is string
+        && isValidId(data.lastClaimId)
+        && data.lastVerifiedClaimId is string
+        && isValidId(data.lastVerifiedClaimId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClaim(data, claimId) {
+      return data.keys().hasAll([
+          'claimId', 'listingId', 'donorId', 'claimerId', 'claimerName',
+          'foodName', 'location', 'category', 'expiryTime', 'quantity',
+          'pickupCode', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'claimId', 'listingId', 'donorId', 'claimerId', 'claimerName',
+          'foodName', 'location', 'category', 'expiryTime', 'quantity',
+          'pickupCode', 'status', 'createdAt', 'updatedAt', 'collectedAt'
+        ])
+        && ((!('collectedAt' in data) && data.status != 'collected')
+          || ('collectedAt' in data && data.collectedAt is timestamp && data.status == 'collected'))
+        && data.claimId is string
+        && data.claimId == claimId
+        && isValidId(data.claimId)
+        && data.listingId is string
+        && isValidId(data.listingId)
+        && data.donorId is string
+        && isValidId(data.donorId)
+        && data.claimerId is string
+        && isValidId(data.claimerId)
+        && data.claimerName is string
+        && data.claimerName.size() >= 1
+        && data.claimerName.size() <= 100
+        && data.foodName is string
+        && data.foodName.size() >= 2
+        && data.foodName.size() <= 140
+        && data.location is string
+        && data.location.size() >= 2
+        && data.location.size() <= 160
+        && data.category in ['veg', 'non-veg']
+        && data.expiryTime is int
+        && data.expiryTime > 0
+        && data.quantity is int
+        && data.quantity >= 1
+        && data.quantity <= 5000
+        && isValidPickupCode(data.pickupCode)
+        && data.status in ['reserved', 'collected', 'cancelled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPickupCodeIndex(data, code) {
+      return data.keys().hasAll(['code', 'claimId', 'listingId', 'donorId', 'claimerId', 'createdAt'])
+        && data.keys().hasOnly(['code', 'claimId', 'listingId', 'donorId', 'claimerId', 'createdAt'])
+        && data.code is string
+        && data.code == code
+        && isValidPickupCode(data.code)
+        && data.claimId is string
+        && isValidId(data.claimId)
+        && data.listingId is string
+        && isValidId(data.listingId)
+        && data.donorId is string
+        && isValidId(data.donorId)
+        && data.claimerId is string
+        && isValidId(data.claimerId)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidDonorStat(data, donorId) {
+      return data.keys().hasAll([
+          'donorId', 'donorName', 'donorOrganization',
+          'mealsCollected', 'collectionsCount', 'lastVerifiedClaimId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'donorId', 'donorName', 'donorOrganization',
+          'mealsCollected', 'collectionsCount', 'lastVerifiedClaimId',
+          'createdAt', 'updatedAt'
+        ])
+        && data.donorId is string
+        && data.donorId == donorId
+        && isValidId(data.donorId)
+        && data.donorName is string
+        && data.donorName.size() >= 1
+        && data.donorName.size() <= 100
+        && data.donorOrganization is string
+        && data.donorOrganization.size() <= 120
+        && data.mealsCollected is int
+        && data.mealsCollected >= 0
+        && data.collectionsCount is int
+        && data.collectionsCount >= 0
+        && data.lastVerifiedClaimId is string
+        && isValidId(data.lastVerifiedClaimId)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+
+    // 1. Operational User Profiles (No PII)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().role == existing().role
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'organization', 'updatedAt']);
+      allow delete: if false;
+
+      // Owner-only PII subcollection
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && isOwner(userId) && docId == 'info';
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if isVerifiedUser()
+          && isValidId(userId)
+          && isValidId(docId)
+          && docId == 'info'
+          && isOwner(userId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email']);
+        allow delete: if false;
+      }
+    }
+
+    // 2. Food Listings
+    match /listings/{listingId} {
+      allow get: if isSignedIn() && isValidId(listingId);
+
+      allow list: if isSignedIn()
+        && (resource.data.status == 'active' || resource.data.donorId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidFoodListing(incoming(), listingId)
+        && incoming().donorId == request.auth.uid
+        && incoming().availableQuantity == incoming().totalQuantity
+        && incoming().collectedCount == 0
+        && incoming().status == 'active'
+        && incoming().lastClaimId == 'none'
+        && incoming().lastVerifiedClaimId == 'none'
+        && incoming().expiryTime > request.time.toMillis()
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasRole('donor');
+
+      allow update: if isVerifiedUser()
+        && isValidId(listingId)
+        && isValidFoodListing(incoming(), listingId)
+        && incoming().listingId == existing().listingId
+        && incoming().donorId == existing().donorId
+        && incoming().totalQuantity == existing().totalQuantity
+        && incoming().aiAssisted == existing().aiAssisted
+        && incoming().donorConfirmed == existing().donorConfirmed
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Donor updates details or closes/expires listing
+          (
+            existing().donorId == request.auth.uid
+            && existing().status != 'expired'
+            && incoming().availableQuantity == existing().availableQuantity
+            && incoming().collectedCount == existing().collectedCount
+            && incoming().lastClaimId == existing().lastClaimId
+            && incoming().lastVerifiedClaimId == existing().lastVerifiedClaimId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'foodName', 'description', 'category', 'location', 'expiryTime',
+              'allergenStatus', 'allergens', 'allergenNotes', 'status', 'updatedAt'
+            ])
+          )
+          ||
+          // Action B: Claimer reserves portions atomically alongside Claim creation
+          (
+            hasRole('claimer')
+            && existing().status == 'active'
+            && existing().expiryTime > request.time.toMillis()
+            && existing().availableQuantity > 0
+            && incoming().availableQuantity >= 0
+            && incoming().availableQuantity < existing().availableQuantity
+            && incoming().status == (incoming().availableQuantity == 0 ? 'closed' : 'active')
+            && incoming().collectedCount == existing().collectedCount
+            && incoming().lastVerifiedClaimId == existing().lastVerifiedClaimId
+            && incoming().lastClaimId != 'none'
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableQuantity', 'status', 'lastClaimId', 'updatedAt'
+            ])
+            && existsAfter(/databases/$(database)/documents/claims/$(incoming().lastClaimId))
+            && getAfter(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.listingId == listingId
+            && getAfter(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.claimerId == request.auth.uid
+            && getAfter(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.status == 'reserved'
+            && getAfter(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.quantity == existing().availableQuantity - incoming().availableQuantity
+          )
+          ||
+          // Action C: Claimer cancels a reserved claim and atomically restores portions
+          (
+            hasRole('claimer')
+            && existing().status != 'expired'
+            && incoming().lastClaimId != 'none'
+            && incoming().collectedCount == existing().collectedCount
+            && incoming().lastVerifiedClaimId == existing().lastVerifiedClaimId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'availableQuantity', 'status', 'lastClaimId', 'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/claims/$(incoming().lastClaimId))
+            && get(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.listingId == listingId
+            && get(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.claimerId == request.auth.uid
+            && get(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.status == 'reserved'
+            && getAfter(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.status == 'cancelled'
+            && incoming().availableQuantity == existing().availableQuantity + get(/databases/$(database)/documents/claims/$(incoming().lastClaimId)).data.quantity
+            && incoming().availableQuantity <= existing().totalQuantity
+            && incoming().status == (existing().expiryTime > request.time.toMillis() && incoming().availableQuantity > 0 ? 'active' : 'closed')
+          )
+          ||
+          // Action D: Donor verifies collection and atomically increments collectedCount
+          (
+            existing().donorId == request.auth.uid
+            && incoming().lastVerifiedClaimId != 'none'
+            && incoming().availableQuantity == existing().availableQuantity
+            && incoming().status == existing().status
+            && incoming().lastClaimId == existing().lastClaimId
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'collectedCount', 'lastVerifiedClaimId', 'updatedAt'
+            ])
+            && exists(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId))
+            && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.listingId == listingId
+            && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.donorId == request.auth.uid
+            && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'reserved'
+            && getAfter(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'collected'
+            && incoming().collectedCount == existing().collectedCount + get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.quantity
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 3. Claims
+    match /claims/{claimId} {
+      allow get: if isSignedIn()
+        && isValidId(claimId)
+        && (existing().claimerId == request.auth.uid || existing().donorId == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (resource.data.claimerId == request.auth.uid || resource.data.donorId == request.auth.uid);
+
+      allow create: if isVerifiedUser()
+        && isValidId(claimId)
+        && isValidClaim(incoming(), claimId)
+        && incoming().claimerId == request.auth.uid
+        && incoming().status == 'reserved'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && hasRole('claimer')
+        && exists(/databases/$(database)/documents/listings/$(incoming().listingId))
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.status == 'active'
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.donorId == incoming().donorId
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.expiryTime > request.time.toMillis()
+        && get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.availableQuantity >= incoming().quantity
+        && getAfter(/databases/$(database)/documents/listings/$(incoming().listingId)).data.availableQuantity == get(/databases/$(database)/documents/listings/$(incoming().listingId)).data.availableQuantity - incoming().quantity
+        && getAfter(/databases/$(database)/documents/listings/$(incoming().listingId)).data.lastClaimId == claimId
+        && existsAfter(/databases/$(database)/documents/pickupCodes/$(incoming().pickupCode));
+
+      allow update: if isVerifiedUser()
+        && isValidId(claimId)
+        && isValidClaim(incoming(), claimId)
+        && existing().status == 'reserved'
+        && incoming().claimId == existing().claimId
+        && incoming().listingId == existing().listingId
+        && incoming().donorId == existing().donorId
+        && incoming().claimerId == existing().claimerId
+        && incoming().quantity == existing().quantity
+        && incoming().pickupCode == existing().pickupCode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Donor verifies pickup code -> Collected (terminal)
+          (
+            existing().donorId == request.auth.uid
+            && hasRole('donor')
+            && incoming().status == 'collected'
+            && incoming().collectedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'collectedAt', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.collectedCount == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.collectedCount + existing().quantity
+            && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.lastVerifiedClaimId == claimId
+            && getAfter(/databases/$(database)/documents/donorStats/$(existing().donorId)).data.lastVerifiedClaimId == claimId
+          )
+          ||
+          // Action B: Claimer cancels reserved claim -> Cancelled (terminal)
+          (
+            existing().claimerId == request.auth.uid
+            && hasRole('claimer')
+            && incoming().status == 'cancelled'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.availableQuantity == get(/databases/$(database)/documents/listings/$(existing().listingId)).data.availableQuantity + existing().quantity
+            && getAfter(/databases/$(database)/documents/listings/$(existing().listingId)).data.lastClaimId == claimId
+          )
+        );
+
+      allow delete: if false;
+    }
+
+    // 4. Pickup Codes Uniqueness Index
+    match /pickupCodes/{code} {
+      allow get: if isSignedIn()
+        && isValidPickupCode(code)
+        && (existing().donorId == request.auth.uid || existing().claimerId == request.auth.uid);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isValidPickupCode(code)
+        && isValidPickupCodeIndex(incoming(), code)
+        && incoming().claimerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && existsAfter(/databases/$(database)/documents/claims/$(incoming().claimId))
+        && getAfter(/databases/$(database)/documents/claims/$(incoming().claimId)).data.pickupCode == code;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 5. Donor Impact Stats (Public non-PII rescue tallies, verified-collection-only)
+    match /donorStats/{donorId} {
+      allow get: if isSignedIn() && isValidId(donorId);
+      allow list: if isSignedIn() && resource.data.mealsCollected >= 0;
+
+      allow create: if isVerifiedUser()
+        && isValidId(donorId)
+        && isOwner(donorId)
+        && hasRole('donor')
+        && isValidDonorStat(incoming(), donorId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId))
+        && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.donorId == donorId
+        && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'reserved'
+        && getAfter(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'collected'
+        && incoming().mealsCollected == get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.quantity
+        && incoming().collectionsCount == 1;
+
+      allow update: if isVerifiedUser()
+        && isValidId(donorId)
+        && isOwner(donorId)
+        && hasRole('donor')
+        && isValidDonorStat(incoming(), donorId)
+        && incoming().donorId == existing().donorId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'donorName', 'donorOrganization', 'mealsCollected',
+          'collectionsCount', 'lastVerifiedClaimId', 'updatedAt'
+        ])
+        && exists(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId))
+        && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.donorId == donorId
+        && get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'reserved'
+        && getAfter(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.status == 'collected'
+        && incoming().mealsCollected == existing().mealsCollected + get(/databases/$(database)/documents/claims/$(incoming().lastVerifiedClaimId)).data.quantity
+        && incoming().collectionsCount == existing().collectionsCount + 1;
+
+      allow delete: if false;
+    }
+  }
+}

@@ -1,0 +1,416 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public operational profile for an authenticated SecondServe donor or claimer (PII isolated in private subcollection).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Display name of the user."
+        },
+        "organization": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120,
+          "description": "Optional canteen, event, or NGO name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["donor", "claimer"],
+          "description": "Immutable role selected during onboarding."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Account creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Last profile update timestamp."
+        }
+      },
+      "required": ["uid", "displayName", "organization", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Owner-only PII document storing user email address.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "FoodListing": {
+      "title": "FoodListing",
+      "description": "Surplus food listing created and confirmed by a donor.",
+      "type": "object",
+      "properties": {
+        "listingId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "donorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "donorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "donorOrganization": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "foodName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 600
+        },
+        "totalQuantity": {
+          "type": "integer",
+          "description": "Initial portion count (1 to 5000)."
+        },
+        "availableQuantity": {
+          "type": "integer",
+          "description": "Remaining unreserved portions (0 to totalQuantity)."
+        },
+        "collectedCount": {
+          "type": "integer",
+          "description": "Portions verified as collected (0 to totalQuantity)."
+        },
+        "category": {
+          "type": "string",
+          "enum": ["veg", "non-veg"]
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "expiryTime": {
+          "type": "integer",
+          "description": "UTC epoch milliseconds after which reservations are blocked."
+        },
+        "allergenStatus": {
+          "type": "string",
+          "enum": ["known", "none-known", "unknown"]
+        },
+        "allergens": {
+          "type": "array",
+          "description": "Normalized allergen identifiers from allowlist."
+        },
+        "allergenNotes": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "aiAssisted": {
+          "type": "boolean"
+        },
+        "donorConfirmed": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["active", "closed", "expired"]
+        },
+        "lastClaimId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "lastVerifiedClaimId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "listingId",
+        "donorId",
+        "donorName",
+        "donorOrganization",
+        "foodName",
+        "description",
+        "totalQuantity",
+        "availableQuantity",
+        "collectedCount",
+        "category",
+        "location",
+        "expiryTime",
+        "allergenStatus",
+        "allergens",
+        "allergenNotes",
+        "aiAssisted",
+        "donorConfirmed",
+        "status",
+        "lastClaimId",
+        "lastVerifiedClaimId",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Claim": {
+      "title": "Claim",
+      "description": "Atomic reservation made by a claimer against an active listing.",
+      "type": "object",
+      "properties": {
+        "claimId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "listingId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "donorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "claimerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "claimerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "foodName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "location": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "enum": ["veg", "non-veg"]
+        },
+        "expiryTime": {
+          "type": "integer"
+        },
+        "quantity": {
+          "type": "integer"
+        },
+        "pickupCode": {
+          "type": "string",
+          "pattern": "^SS-[A-Z0-9]{6}$",
+          "minLength": 9,
+          "maxLength": 9
+        },
+        "status": {
+          "type": "string",
+          "enum": ["reserved", "collected", "cancelled"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "collectedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "claimId",
+        "listingId",
+        "donorId",
+        "claimerId",
+        "claimerName",
+        "foodName",
+        "location",
+        "category",
+        "expiryTime",
+        "quantity",
+        "pickupCode",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "PickupCodeIndex": {
+      "title": "PickupCodeIndex",
+      "description": "Uniqueness index guaranteeing every generated pickup code is globally unique.",
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": "string",
+          "pattern": "^SS-[A-Z0-9]{6}$",
+          "minLength": 9,
+          "maxLength": 9
+        },
+        "claimId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "listingId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "donorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "claimerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["code", "claimId", "listingId", "donorId", "claimerId", "createdAt"]
+    },
+    "DonorStat": {
+      "title": "DonorStat",
+      "description": "Verified food rescue impact tally per donor, updated only on confirmed claim collections.",
+      "type": "object",
+      "properties": {
+        "donorId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "donorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "donorOrganization": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 120
+        },
+        "mealsCollected": {
+          "type": "integer"
+        },
+        "collectionsCount": {
+          "type": "integer"
+        },
+        "lastVerifiedClaimId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "donorId",
+        "donorName",
+        "donorOrganization",
+        "mealsCollected",
+        "collectionsCount",
+        "lastVerifiedClaimId",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Operational user profile (display name, organization, immutable role). No PII."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only PII subcollection (info doc storing user email)."
+    },
+    "/listings/{listingId}": {
+      "schema": { "$ref": "#/entities/FoodListing" },
+      "description": "Surplus food listings posted by donors."
+    },
+    "/claims/{claimId}": {
+      "schema": { "$ref": "#/entities/Claim" },
+      "description": "Food reservations made by claimers with unique pickup codes."
+    },
+    "/pickupCodes/{code}": {
+      "schema": { "$ref": "#/entities/PickupCodeIndex" },
+      "description": "Uniqueness registry enforcing globally unique pickup codes."
+    },
+    "/donorStats/{donorId}": {
+      "schema": { "$ref": "#/entities/DonorStat" },
+      "description": "Aggregated verified meals rescued per donor for the Impact Dashboard."
+    }
+  }
+}
