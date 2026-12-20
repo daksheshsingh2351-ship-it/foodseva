@@ -2,7 +2,7 @@
 
 <img src="public/icon-192.png" alt="SecondServe Logo" width="76" height="76" />
 
-# SecondServe — Food for Everyone
+# Foodseva — Food for Everyone
 **Mangaud FoodHelp · Mumbai Surplus Food Rescue Platform**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-233d2c?style=for-the-badge)](LICENSE)
